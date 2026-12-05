@@ -59,6 +59,13 @@ const styles: Record<string, React.CSSProperties> = {
 /** Every canvas needs a unique ID, because the viewer finds it by ID */
 let canvasCounter = 0;
 
+/** Max movement of a finger in px, that is still detected as tap */
+const TAP_MAX_MOVE_PX = 10;
+/** Max duration of a tap in ms */
+const TAP_MAX_DURATION_MS = 500;
+/** Clicks within this time after a tap are ignored, because they are emulated by the browser */
+const TOUCH_CLICK_SUPPRESS_MS = 600;
+
 interface LevelEntry {
     id: string;
     name: string;
@@ -100,6 +107,9 @@ const View3d = (props: View3dProps): React.JSX.Element => {
     const [selectedLevel, setSelectedLevel] = useState<string | number>(props.settings.level || 0);
     const [cameras, setCameras] = useState<CameraEntry[]>([]);
     const [selectedCamera, setSelectedCamera] = useState<number>(props.settings.camera || 0);
+    // Keep the actual onClick, because the canvas listeners are attached only once
+    const onClickRef = useRef(props.onClick);
+    onClickRef.current = props.onClick;
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -107,6 +117,58 @@ const View3d = (props: View3dProps): React.JSX.Element => {
             return undefined;
         }
         let HPC: HomePreviewComponent | null = null;
+        let listenersAttached = false;
+        let lastTouchTime = 0;
+        let touchStart: { x: number; y: number; time: number } | null = null;
+
+        const handleSelect = (clientX: number, clientY: number): void => {
+            const _HPC = HPC;
+            const component3D = _HPC?.getComponent3D();
+            if (!_HPC || !component3D) {
+                return;
+            }
+            const rect = canvas.getBoundingClientRect();
+            const item = component3D.getClosestSelectableItemAt(clientX - rect.left, clientY - rect.top);
+            if (item) {
+                onClickRef.current?.(item, component3D, _HPC);
+            }
+        };
+        const onCanvasClick = (e: MouseEvent): void => {
+            // Ignore the emulated click, that some browsers send after a touch, else a toggle would switch back
+            if (Date.now() - lastTouchTime < TOUCH_CLICK_SUPPRESS_MS) {
+                return;
+            }
+            handleSelect(e.clientX, e.clientY);
+        };
+        const onTouchStart = (e: TouchEvent): void => {
+            if (e.touches.length === 1) {
+                touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY, time: Date.now() };
+            } else {
+                // Multi-touch gesture (e.g., zoom) is not a tap
+                touchStart = null;
+            }
+        };
+        const onTouchMove = (e: TouchEvent): void => {
+            if (
+                touchStart &&
+                (e.touches.length !== 1 ||
+                    Math.abs(e.touches[0].clientX - touchStart.x) > TAP_MAX_MOVE_PX ||
+                    Math.abs(e.touches[0].clientY - touchStart.y) > TAP_MAX_MOVE_PX)
+            ) {
+                touchStart = null;
+            }
+        };
+        const onTouchEnd = (e: TouchEvent): void => {
+            const start = touchStart;
+            touchStart = null;
+            if (!start || Date.now() - start.time > TAP_MAX_DURATION_MS || !e.changedTouches.length) {
+                return;
+            }
+            const touch = e.changedTouches[0];
+            lastTouchTime = Date.now();
+            handleSelect(touch.clientX, touch.clientY);
+        };
+
         const onerror = (err: Error | string): void => {
             if (err === 'No WebGL') {
                 alert("Sorry, your browser doesn't support WebGL.");
@@ -155,18 +217,13 @@ const View3d = (props: View3dProps): React.JSX.Element => {
                         item.originalColor = item.object3D?.userData?.color;
                         item.originalAngle = item.angle;
                     });
-                    const component3D = HPC.getComponent3D();
-                    const _HPC = HPC;
-                    canvas.addEventListener('click', e => {
-                        const rect = canvas.getBoundingClientRect();
-                        const item = component3D?.getClosestSelectableItemAt(
-                            e.clientX - rect.left,
-                            e.clientY - rect.top,
-                        );
-                        if (item && component3D) {
-                            props.onClick?.(item, component3D, _HPC);
-                        }
-                    });
+                    if (!listenersAttached) {
+                        listenersAttached = true;
+                        canvas.addEventListener('click', onCanvasClick);
+                        canvas.addEventListener('touchstart', onTouchStart, { passive: true });
+                        canvas.addEventListener('touchmove', onTouchMove, { passive: true });
+                        canvas.addEventListener('touchend', onTouchEnd);
+                    }
                     props.onLoad?.();
                 }
             }
@@ -202,7 +259,13 @@ const View3d = (props: View3dProps): React.JSX.Element => {
         setHpc(HPC);
         props.HpcCallback?.(HPC);
 
-        return () => HPC?.dispose();
+        return () => {
+            canvas.removeEventListener('click', onCanvasClick);
+            canvas.removeEventListener('touchstart', onTouchStart);
+            canvas.removeEventListener('touchmove', onTouchMove);
+            canvas.removeEventListener('touchend', onTouchEnd);
+            HPC?.dispose();
+        };
     }, [props.settings.file]);
 
     const goToCamera = useCallback(
