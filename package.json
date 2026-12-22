@@ -30,7 +30,7 @@
     "@types/node": "^22.20.8",
     "decompress": "^4.2.1",
     "mocha": "^10.7.3",
-    "tsx": "^4.21.1",
+    "tsx": "^4.23.16",
     "typescript": "~6.0.3"
   },
   "main": "main.js",
