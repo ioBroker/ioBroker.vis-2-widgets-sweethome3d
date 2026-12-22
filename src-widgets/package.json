@@ -5,7 +5,7 @@
     "type": "module",
     "dependencies": {
         "@iobroker/types-vis-2": "~2.20.19",
-        "@module-federation/vite": "^1.24.0",
+        "@module-federation/vite": "^1.26.0",
         "@vitejs/plugin-react": "^6.1.2",
         "color": "^5.0.3"
     },
